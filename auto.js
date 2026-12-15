@@ -285,72 +285,82 @@ async function analyze(){
 }
 
 /* ---------- seguimiento de jugadores (en metros) ---------- */
+const dEn=(a,b)=>a&&b?dE(a,b):0;
 function track(){
-  const R=S.rec,dt=S.step;let nextId=1;const live=[];
+  const R=S.rec,dt=S.step;
+  let nextId=1;const live=[],all=[];
   for(const r of R){
-    r.pl=[];
-    const used=new Set(),dets=r.d.map((d,i)=>({d,i}));
-    const cand=[];
+    r.pl=[];const used=new Set(),dets=r.d.map((d,i)=>({d,i})),cand=[];
     for(const tr of live){
-      const px=tr.x+tr.vx*(r.t-tr.t),py=tr.y+tr.vy*(r.t-tr.t),gate=2.2+7*(r.t-tr.t);
-      for(const o of dets){const dd=Math.hypot(o.d.x-px,o.d.y-py);if(dd<=gate)cand.push([dd,tr,o])}
+      const h=r.t-tr.t,px=tr.x+tr.vx*Math.min(h,1),py=tr.y+tr.vy*Math.min(h,1),gate=2.2+6*h;
+      for(const o of dets){const dd=Math.hypot(o.d.x-px,o.d.y-py);if(dd<=gate)cand.push([dd+0.12*dEn(tr.lab,o.d.lab),tr,o])}
     }
-    cand.sort((a,b)=>a[0]-b[0]);
-    const taken=new Set();
-    for(const[dd,tr,o]of cand){
-      if(taken.has(tr)||used.has(o.i))continue;
-      taken.add(tr);used.add(o.i);
+    cand.sort((a,b)=>a[0]-b[0]);const taken=new Set();
+    const add=(tr,o)=>{r.pl.push({id:tr.id,x:o.d.x,y:o.d.y,px:o.d.px,py:o.d.py,lab:o.d.lab,team:2});tr.n++;tr.t1=r.t;tr.x1=o.d.x;tr.y1=o.d.y};
+    for(const[,tr,o]of cand){
+      if(taken.has(tr)||used.has(o.i))continue;taken.add(tr);used.add(o.i);
       const h=r.t-tr.t,vx=(o.d.x-tr.x)/h,vy=(o.d.y-tr.y)/h;
-      tr.vx=0.6*vx+0.4*tr.vx;tr.vy=0.6*vy+0.4*tr.vy;tr.x=o.d.x;tr.y=o.d.y;tr.t=r.t;tr.hits++;
-      r.pl.push({id:tr.id,x:o.d.x,y:o.d.y,px:o.d.px,py:o.d.py,lab:o.d.lab,team:2});
+      tr.vx=0.5*vx+0.5*tr.vx;tr.vy=0.5*vy+0.5*tr.vy;tr.x=o.d.x;tr.y=o.d.y;tr.t=r.t;
+      if(o.d.lab)tr.lab=tr.lab?tr.lab.map((v,k)=>0.8*v+0.2*o.d.lab[k]):o.d.lab.slice();
+      add(tr,o);
     }
-    for(const o of dets){
-      if(used.has(o.i))continue;
-      const tr={id:nextId++,x:o.d.x,y:o.d.y,vx:0,vy:0,t:r.t,hits:1};live.push(tr);
-      r.pl.push({id:tr.id,x:o.d.x,y:o.d.y,px:o.d.px,py:o.d.py,lab:o.d.lab,team:2});
-    }
-    for(let i=live.length-1;i>=0;i--)if(r.t-live[i].t>Math.max(1.6,dt*3))live.splice(i,1);
+    for(const o of dets){if(used.has(o.i))continue;
+      const tr={id:nextId++,x:o.d.x,y:o.d.y,vx:0,vy:0,t:r.t,t0:r.t,x0:o.d.x,y0:o.d.y,n:0,lab:o.d.lab?o.d.lab.slice():null};
+      live.push(tr);all.push(tr);add(tr,o)}
+    for(let i=live.length-1;i>=0;i--)if(r.t-live[i].t>Math.max(3,dt*6))live.splice(i,1);
   }
-  /* descarta pistas muy cortas */
+  /* une fragmentos: el final de uno con el inicio de otro (huecos de hasta 5 s) */
+  const pairs=[];
+  for(const a of all)for(const b of all){
+    if(a===b)continue;const g=b.t0-a.t;if(g<=0||g>5)continue;
+    const d=Math.hypot(b.x0-(a.x+a.vx*Math.min(g,1)),b.y0-(a.y+a.vy*Math.min(g,1))),lim=2+5*g;if(d>lim)continue;
+    const c=dEn(a.lab,b.lab);if(c>22)continue;pairs.push([d/lim+c/22,a,b]);
+  }
+  pairs.sort((x,y)=>x[0]-y[0]);
+  const parent=new Map(all.map(t=>[t,t])),next=new Set(),prevS=new Set();
+  const root=t=>{while(parent.get(t)!==t)t=parent.get(t);return t};
+  for(const[,a,b]of pairs){if(next.has(a)||prevS.has(b))continue;next.add(a);prevS.add(b);parent.set(b,root(a))}
+  const remap=new Map(all.map(t=>[t.id,root(t).id]));
+  /* dos pistas unidas nunca deben coincidir en el mismo cuadro */
+  R.forEach(r=>{const seen=new Set();r.pl=r.pl.filter(p=>{p.id=remap.get(p.id);if(seen.has(p.id))return false;seen.add(p.id);return true})});
   const cnt=new Map();R.forEach(r=>r.pl.forEach(p=>cnt.set(p.id,(cnt.get(p.id)||0)+1)));
-  const minHits=R.length>=6?3:2;
-  R.forEach(r=>{r.pl=r.pl.filter(p=>cnt.get(p.id)>=minHits)});
+  const minHits=R.length>=6?3:2;R.forEach(r=>{r.pl=r.pl.filter(p=>cnt.get(p.id)>=minHits)});
 }
 
 /* ---------- equipos por color de camiseta ---------- */
+function teamsAssign(R){
+  const by=new Map();R.forEach(r=>r.pl.forEach(p=>{if(p.lab){let a=by.get(p.id);if(!a)by.set(p.id,a=[]);a.push(p.lab)}}));
+  const items=[];for(const[id,a]of by){if(a.length<2)continue;items.push({id,w:a.length,c:[0,1,2].map(k=>a.map(v=>v[k]).sort((x,y)=>x-y)[a.length>>1])})}
+  const assign=new Map();if(items.length<6)return assign;
+  const K=Math.min(4,items.length);let best=null;
+  for(let s=0;s<items.length;s++){ /* k-means con peso por duración, varias semillas */
+    let c=[items[s].c];while(c.length<K){let far=null,fd=-1;for(const it of items){const d=Math.min(...c.map(q=>dE(it.c,q)));if(d>fd){fd=d;far=it}}c.push(far.c)}
+    let g;for(let it=0;it<25;it++){
+      g=c.map(()=>[]);items.forEach(v=>{let k=0,bd=1e9;c.forEach((q,j)=>{const d=dE(v.c,q);if(d<bd){bd=d;k=j}});g[k].push(v)});
+      c=g.map((a,j)=>{const W=a.reduce((s,v)=>s+v.w,0);return W?[0,1,2].map(k=>a.reduce((s,v)=>s+v.c[k]*v.w,0)/W):c[j]});
+    }
+    const cost=items.reduce((s,v)=>s+v.w*Math.min(...c.map(q=>dE(v.c,q))),0);
+    if(!best||cost<best.cost)best={cost,c,g};
+  }
+  const {c,g}=best,w=g.map(a=>a.reduce((s,v)=>s+v.w,0));
+  /* equipo A = grupo más pesado; equipo B = el más pesado que esté bien separado de A; el resto, "otros" */
+  const ord=c.map((_,j)=>j).filter(j=>w[j]>0).sort((x,y)=>w[y]-w[x]);
+  const iA=ord[0],iB=ord.find(j=>j!==iA&&dE(c[j],c[iA])>=25);
+  if(iB===undefined)return assign;
+  const team=j=>j===iA||dE(c[j],c[iA])<14&&dE(c[j],c[iA])<dE(c[j],c[iB])?0:j===iB||dE(c[j],c[iB])<14?1:2;
+  g.forEach((a,j)=>a.forEach(v=>{const k=team(j);assign.set(v.id,k<2&&dE(v.c,c[k?iB:iA])>20?2:k)}));
+  return assign;
+}
 function teams(){
-  const R=S.rec,by=new Map();
-  R.forEach(r=>r.pl.forEach(p=>{if(p.lab){let a=by.get(p.id);if(!a)by.set(p.id,a=[]);a.push(p.lab)}}));
-  const ids=[],cols=[];
-  for(const[id,a]of by){if(a.length<2)continue;const m=[0,1,2].map(k=>a.map(v=>v[k]).sort((x,y)=>x-y)[a.length>>1]);ids.push(id);cols.push(m)}
-  const assign=new Map();
-  if(cols.length>=6){
-    let best=null;
-    for(let s=0;s<cols.length;s++){
-      let c=[cols[s],cols.reduce((m,v)=>dE(v,cols[s])>dE(m,cols[s])?v:m,cols[0])];
-      for(let it=0;it<20;it++){
-        const g=[[],[]];cols.forEach(v=>g[dE(v,c[0])<=dE(v,c[1])?0:1].push(v));
-        if(!g[0].length||!g[1].length)break;
-        c=g.map(a=>[0,1,2].map(k=>a.reduce((s,v)=>s+v[k],0)/a.length));
-      }
-      const cost=cols.reduce((s,v)=>s+Math.min(dE(v,c[0]),dE(v,c[1])),0);
-      if(!best||cost<best.cost)best={cost,c};
-    }
-    const c=best.c,d=cols.map(v=>Math.min(dE(v,c[0]),dE(v,c[1]))),med=d.slice().sort((a,b)=>a-b)[d.length>>1];
-    if(dE(c[0],c[1])>=10){
-      ids.forEach((id,i)=>{
-        const k=dE(cols[i],c[0])<=dE(cols[i],c[1])?0:1,out=d[i]>Math.max(4*med,15)&&d[i]>15;
-        assign.set(id,out?2:k);
-      });
-      /* orden: A = el equipo con menor x medio al principio */
-      const mx=[0,0],mn=[0,0];
-      for(const p of R[0].pl){const t=assign.get(p.id);if(t===0||t===1){mx[t]+=p.x;mn[t]++}}
-      if(mn[0]&&mn[1]&&mx[0]/mn[0]>mx[1]/mn[1])ids.forEach(id=>{const t=assign.get(id);if(t<2)assign.set(id,1-t)});
-      const rgbOf=t=>{const g=ids.filter(id=>assign.get(id)===t);let r=0,gg=0,b=0,n=0;
-        for(const rr of R)for(const p of rr.pl)if(assign.get(p.id)===t&&p.lab){const q=lab2rgb(p.lab);r+=q[0];gg+=q[1];b+=q[2];n++}
-        return n?[r/n,gg/n,b/n].map(Math.round):null};
-      for(const t of[0,1]){const q=rgbOf(t);if(q)S.teams[t].rgb=lighten(q)}
-    }
+  const R=S.rec,assign=teamsAssign(R);
+  if(assign.size){
+    const mx=[0,0],mn=[0,0];
+    for(const p of R[0].pl){const t=assign.get(p.id);if(t===0||t===1){mx[t]+=p.x;mn[t]++}}
+    if(mn[0]&&mn[1]&&mx[0]/mn[0]>mx[1]/mn[1])for(const[id,t]of assign)if(t<2)assign.set(id,1-t);
+    const rgbOf=t=>{let r=0,gg=0,b=0,n=0;
+      for(const rr of R)for(const p of rr.pl)if(assign.get(p.id)===t&&p.lab){const q=lab2rgb(p.lab);r+=q[0];gg+=q[1];b+=q[2];n++}
+      return n?[r/n,gg/n,b/n].map(Math.round):null};
+    for(const t of[0,1]){const q=rgbOf(t);if(q)S.teams[t].rgb=lighten(q)}
   }
   R.forEach(r=>r.pl.forEach(p=>{p.team=assign.has(p.id)?assign.get(p.id):2;delete p.lab}));
   S.atk=[1,-1];$("aAtk").value="1";
@@ -580,7 +590,7 @@ function hud(g,F,x,y,w,u){
   const tot=c.poss[0]+c.poss[1],pc=i=>tot?Math.round(100*c.poss[i]/tot)+"%":"–";
   g.save();g.fillStyle="rgba(10,15,13,.82)";g.fillRect(x,y,w,52*u);
   g.font=`bold ${15*u}px system-ui,sans-serif`;g.textBaseline="middle";
-  g.textAlign="left";g.fillStyle="#9fb2aa";g.fillText("Posesión",x+8*u,y+14*u);g.fillText("Pases",x+8*u,y+38*u);
+  g.textAlign="left";g.fillStyle="#9fb2aa";g.fillText(window.tr?tr("Posesión"):"Posesión",x+8*u,y+14*u);g.fillText(window.tr?tr("Pases"):"Pases",x+8*u,y+38*u);
   g.textAlign="right";
   g.fillStyle=teamCss(0);g.fillText(pc(0),x+w*0.66,y+14*u);g.fillText(String(c.pass[0]),x+w*0.66,y+38*u);
   g.fillStyle=teamCss(1);g.fillText(pc(1),x+w-8*u,y+14*u);g.fillText(String(c.pass[1]),x+w-8*u,y+38*u);
@@ -695,7 +705,7 @@ function drawDiagram(){
   g.strokeRect(X(-S.L/2),Y(-S.W/2),S.L*k,S.W*k);g.beginPath();g.moveTo(X(0),Y(-S.W/2));g.lineTo(X(0),Y(S.W/2));g.stroke();
   g.beginPath();g.arc(X(0),Y(0),9.15*k,0,7);g.stroke();
   for(const s of[-1,1])for(const[d,wd]of[[16.5,20.16],[5.5,9.16]]){const gx=s*S.L/2,xx=gx-s*d;g.strokeRect(Math.min(X(gx),X(xx)),Y(-wd),Math.abs(X(xx)-X(gx)),2*wd*k)}
-  g.fillStyle="#cfe9d8";g.font="10px system-ui";g.textAlign="center";g.fillText("▲ banda lejana (arriba en la imagen)",w/2,10);
+  g.fillStyle="#cfe9d8";g.font="10px system-ui";g.textAlign="center";g.fillText(window.tr?tr("▲ banda lejana (arriba en la imagen)"):"▲ banda lejana (arriba en la imagen)",w/2,10);
   for(const[name,p]of Object.entries(landmarks())){
     g.beginPath();g.arc(X(p[0]),Y(p[1]),S.cur===name?6:4,0,7);
     g.fillStyle=S.cur===name?"#ffe14d":S.pts[name]?"#3ddc84":"#fff";g.fill();g.strokeStyle="#000";g.lineWidth=1;g.stroke();
@@ -929,6 +939,7 @@ function buildUI(){
     for(const[n,p]of Object.entries(landmarks())){const d=Math.hypot(c.width/2+p[0]*k-x,c.height/2+p[1]*k-y);if(d<bd){bd=d;best=n}}
     if(best){if(e.shiftKey){delete S.pts[best];refit()}else{S.cur=best;calibStatus("Ahora toca ese punto en el video.")}drawDiagram();dirty=true}
   });
+  addEventListener("langchange",()=>{dirty=true;if(S.rec)renderStats()});
   if(location.protocol==="file:")$("aStatus").textContent="Abierto como archivo: la detección automática solo funciona desde la dirección web.";
   renderStats();
 }

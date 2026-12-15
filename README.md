@@ -1,3 +1,17 @@
+# Tactical board (English)
+
+A page for analysing football on your own videos. Everything runs in your browser (Chrome recommended); videos are never uploaded.
+
+**Manual:** pause the video and draw passes, runs, lines, zones, circles, spotlight and text. Each drawn moment freezes the video for as many seconds as you choose. Trim and export an MP4 with audio.
+
+**Automatic:** mark the pitch (4+ points), analyse the trim, and the page detects players, tracks them, splits the teams by shirt colour and computes possession, passes, space control, team shape, defensive line, speeds and heatmaps, with a 2D pitch. Everything can be corrected by hand.
+
+Use the **EN/ES** button in the header to switch language.
+
+Limits: it only measures what is on camera; detection uses a general model (not football-trained) and the ball is almost never detected on its own, so possession and passes are approximate. Detection needs the page opened from its web address and a WebGPU browser. On an integrated-GPU laptop, expect roughly 19 s of analysis per second of video.
+
+---
+
 # Pizarra táctica
 
 Página para analizar fútbol sobre tus propios videos. Todo corre en tu navegador (Chrome recomendado); los videos no se suben a ningún servidor.

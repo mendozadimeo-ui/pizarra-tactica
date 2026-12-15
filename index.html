@@ -34,6 +34,7 @@ footer{background:var(--panel);border-top:1px solid var(--line)}
 [hidden]{display:none!important}
 @media(max-width:800px){main{flex-direction:column;overflow:auto}aside{width:auto;border-left:0;border-top:1px solid var(--line);overflow:visible}#stage{flex:none;height:60vh}}
 </style>
+<script src="i18n.js?v=3"></script>
 </head>
 <body>
 <header>
@@ -266,7 +267,7 @@ cvs.addEventListener("pointerdown",e=>{
     sel=pl?null:hit(p);
     if(pl||sel)drag={pl,s:sel,last:p,before:snapshot(),moved:false};
   }else if(tool==="text"){
-    const text=prompt("Texto:");
+    const text=prompt(window.tr?tr("Texto:"):"Texto:");
     if(text&&text.trim()){checkpoint();ensureShapes().push({type:"text",pts:[p],text:text.trim().slice(0,80),...style});changed()}
   }else if(tool==="link"||tool==="zone"){
     if(!draft)draft={type:tool,pts:[p,p],...style};
@@ -514,6 +515,6 @@ addEventListener("keydown",e=>{
 try{const b=JSON.parse(localStorage.getItem("pizarra:board"));if(b&&okShapes(b.shapes))board=b}catch(e){}
 renderList();requestAnimationFrame(tick);
 </script>
-<script src="auto.js"></script>
+<script src="auto.js?v=3"></script>
 </body>
 </html>
