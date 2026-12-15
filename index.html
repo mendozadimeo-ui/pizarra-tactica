@@ -32,7 +32,7 @@ footer{background:var(--panel);border-top:1px solid var(--line)}
 #seek{flex:1;min-width:150px;padding:0}
 #msg{color:var(--accent);margin-left:auto}
 [hidden]{display:none!important}
-@media(max-width:800px){aside{display:none}}
+@media(max-width:800px){main{flex-direction:column;overflow:auto}aside{width:auto;border-left:0;border-top:1px solid var(--line);overflow:visible}#stage{flex:none;height:60vh}}
 </style>
 </head>
 <body>
@@ -101,7 +101,7 @@ footer{background:var(--panel);border-top:1px solid var(--line)}
 <script>
 "use strict";
 const $=id=>document.getElementById(id);
-const cv=$("cv"),ctx=cv.getContext("2d");
+const cvs=$("cv"),ctx=cvs.getContext("2d");
 const video=document.createElement("video");
 video.playsInline=true;video.preload="auto";
 /* audio: el video pasa por Web Audio para poder grabarlo junto con los dibujos */
@@ -158,7 +158,7 @@ function changed(){
 }
 
 /* ---------- dibujo ---------- */
-const unit=()=>cv.width/1280;
+const unit=()=>cvs.width/1280;
 function path(pts,close){ctx.beginPath();pts.forEach((p,i)=>i?ctx.lineTo(p[0],p[1]):ctx.moveTo(p[0],p[1]));if(close)ctx.closePath()}
 function drawShape(s,selected){
   const u=unit(),w=s.w*u,p=s.pts;
@@ -189,7 +189,7 @@ function drawShape(s,selected){
 function drawSpotlight(shapes){
   const spots=shapes.filter(s=>s.type==="spot"&&s.pts.length>1);
   if(!spots.length)return;
-  ctx.save();ctx.beginPath();ctx.rect(0,0,cv.width,cv.height);
+  ctx.save();ctx.beginPath();ctx.rect(0,0,cvs.width,cvs.height);
   for(const s of spots){
     const [a,b]=s.pts,r=Math.max(12*unit(),Math.hypot(b[0]-a[0],b[1]-a[1]));
     ctx.moveTo(a[0]+r,a[1]-r*1.1);ctx.ellipse(a[0],a[1]-r*1.1,r,r*1.6,0,0,Math.PI*2,true);
@@ -197,7 +197,7 @@ function drawSpotlight(shapes){
   ctx.fillStyle="rgba(0,0,0,.55)";ctx.fill();ctx.restore();
 }
 function drawPitch(){
-  const W=cv.width,H=cv.height,k=(W-80)/105,X=x=>40+x*k,Y=y=>(H-68*k)/2+y*k;
+  const W=cvs.width,H=cvs.height,k=(W-80)/105,X=x=>40+x*k,Y=y=>(H-68*k)/2+y*k;
   ctx.fillStyle="#1d5c34";ctx.fillRect(0,0,W,H);
   for(let i=0;i<10;i+=2){ctx.fillStyle="#216639";ctx.fillRect(X(i*10.5),Y(0),10.5*k,68*k)}
   ctx.strokeStyle="rgba(255,255,255,.8)";ctx.lineWidth=2;
@@ -222,16 +222,19 @@ function drawPlayers(){
 }
 function paint(){
   if(mode==="board")drawPitch();
-  else if(video.readyState>=2)ctx.drawImage(video,0,0,cv.width,cv.height);
-  else ctx.clearRect(0,0,cv.width,cv.height);
+  else if(video.readyState>=2)ctx.drawImage(video,0,0,cvs.width,cvs.height);
+  else ctx.clearRect(0,0,cvs.width,cvs.height);
+  const A_=window.Auto&&mode==="video"&&videoName;
+  if(A_)Auto.under(ctx,video.currentTime);
   const shapes=visibleShapes(),all=draft?shapes.concat(draft):shapes;
   drawSpotlight(all);
   for(const s of all)drawShape(s,s===sel);
   if(mode==="board")drawPlayers();
+  if(A_){Auto.over(ctx,video.currentTime);Auto.compose()}
 }
 
 /* ---------- ratón ---------- */
-const pos=e=>{const r=cv.getBoundingClientRect();return[(e.clientX-r.left)*cv.width/r.width,(e.clientY-r.top)*cv.height/r.height]};
+const pos=e=>{const r=cvs.getBoundingClientRect();return[(e.clientX-r.left)*cvs.width/r.width,(e.clientY-r.top)*cvs.height/r.height]};
 function segDist(p,a,b){const dx=b[0]-a[0],dy=b[1]-a[1],t=Math.max(0,Math.min(1,((p[0]-a[0])*dx+(p[1]-a[1])*dy)/(dx*dx+dy*dy||1)));return Math.hypot(p[0]-a[0]-t*dx,p[1]-a[1]-t*dy)}
 function hit(p){
   const shapes=visibleShapes(),tol=14*unit();
@@ -252,11 +255,12 @@ function finishDraft(){
   if(pts.length>=(d.type==="zone"?3:2)){checkpoint();d.pts=pts;ensureShapes().push(d);changed()}
   dirty=true;
 }
-cv.addEventListener("pointerdown",e=>{
+cvs.addEventListener("pointerdown",e=>{
   if(rec||!ready())return;
   pauseForEdit();
   const p=pos(e),style={color:$("color").value,w:+$("width").value};
-  cv.setPointerCapture(e.pointerId);
+  cvs.setPointerCapture(e.pointerId);
+  if(window.Auto&&Auto.pointer("down",p)){dirty=true;return}
   if(tool==="move"){
     const pl=mode==="board"&&[...board.players].reverse().find(q=>Math.hypot(p[0]-q.x,p[1]-q.y)<22);
     sel=pl?null:hit(p);
@@ -270,8 +274,9 @@ cv.addEventListener("pointerdown",e=>{
   }else draft={type:tool,pts:tool==="pen"?[p]:[p,p],...style};
   dirty=true;
 });
-cv.addEventListener("pointermove",e=>{
+cvs.addEventListener("pointermove",e=>{
   const p=pos(e);
+  if(window.Auto&&Auto.pointer("move",p)){dirty=true;return}
   if(drag){
     const dx=p[0]-drag.last[0],dy=p[1]-drag.last[1];drag.last=p;drag.moved=true;
     if(drag.pl){drag.pl.x+=dx;drag.pl.y+=dy}else drag.s.pts=drag.s.pts.map(q=>[q[0]+dx,q[1]+dy]);
@@ -281,11 +286,12 @@ cv.addEventListener("pointermove",e=>{
     dirty=true;
   }
 });
-cv.addEventListener("pointerup",()=>{
+cvs.addEventListener("pointerup",()=>{
+  if(window.Auto&&Auto.pointer("up")){dirty=true;return}
   if(drag){if(drag.moved){undoStack.push(drag.before);redoStack=[];changed()}drag=null}
   else if(draft&&draft.type!=="link"&&draft.type!=="zone")finishDraft();
 });
-cv.addEventListener("dblclick",finishDraft);
+cvs.addEventListener("dblclick",finishDraft);
 
 /* ---------- reproducción ---------- */
 function play(){
@@ -351,7 +357,7 @@ function markList(){
 function loadVideo(f){
   if(rec||!f)return;
   if(video.src)URL.revokeObjectURL(video.src);
-  videoName="";moments=[];undoStack=[];redoStack=[];hold=null;draft=null;
+  videoName="";moments=[];undoStack=[];redoStack=[];hold=null;draft=null;if(window.Auto)Auto.reset();
   const name=f.name+":"+f.size;
   video.onloadeddata=()=>{
     video.onloadeddata=null;
@@ -359,8 +365,8 @@ function loadVideo(f){
     videoName=name;inT=0;outT=video.duration;
     try{const d=JSON.parse(localStorage.getItem(key()));if(d){moments=d.moments;inT=d.inT;outT=d.outT;say("Recuperé tus dibujos anteriores de este video.")}}catch(e){}
     setMode("video");
-    cv.width=Math.round(video.videoWidth*k/2)*2;cv.height=Math.round(video.videoHeight*k/2)*2;
-    $("seek").max=video.duration;renderList();dirty=true;
+    cvs.width=Math.round(video.videoWidth*k/2)*2;cvs.height=Math.round(video.videoHeight*k/2)*2;
+    $("seek").max=video.duration;renderList();if(window.Auto)Auto.restore();dirty=true;
   };
   video.onerror=()=>say("Tu navegador no puede abrir este formato. Convierte el video a MP4 (H.264).");
   video.src=URL.createObjectURL(f);video.load();
@@ -373,10 +379,10 @@ function download(blob,name){
 function savePng(){
   if(!ready())return say("Primero abre un video.");
   const s=sel;sel=null;paint();sel=s;
-  cv.toBlob(b=>download(b,mode==="board"?"pizarra.png":"jugada-"+fmt(video.currentTime).replace(/:/g,"-")+".png"));dirty=true;
+  cvs.toBlob(b=>download(b,mode==="board"?"pizarra.png":"jugada-"+fmt(video.currentTime).replace(/:/g,"-")+".png"));dirty=true;
 }
 function saveProject(){
-  download(new Blob([JSON.stringify({version:1,moments,board,inT,outT},null,1)],{type:"application/json"}),"proyecto-tactico.json");
+  download(new Blob([JSON.stringify({version:1,moments,board,inT,outT,auto:window.Auto?Auto.serialize():null},null,1)],{type:"application/json"}),"proyecto-tactico.json");
 }
 const TYPES=["pass","run","link","zone","ring","spot","text","pen"];
 const okShapes=a=>Array.isArray(a)&&a.every(s=>s&&TYPES.includes(s.type)&&Array.isArray(s.pts)&&s.pts.length&&s.pts.every(p=>Array.isArray(p)&&p.every(Number.isFinite)));
@@ -386,7 +392,7 @@ async function loadProject(f){
     if(d.version!==1||!d.moments.every(m=>Number.isFinite(m.t)&&okShapes(m.shapes))||!okShapes(d.board.shapes)||!Array.isArray(d.board.players))throw 0;
     checkpoint();moments=d.moments;board=d.board;
     if(videoName&&d.outT){inT=d.inT;outT=Math.min(d.outT,video.duration)}
-    changed();say("Proyecto cargado.");
+    changed();if(d.auto&&window.Auto)Auto.load(d.auto);say("Proyecto cargado.");
   }catch(e){say("Ese archivo no es un proyecto válido.")}
 }
 
@@ -399,7 +405,7 @@ async function startExport(){
   seekTo(inT);
   if(video.seeking)await new Promise(r=>video.addEventListener("seeked",r,{once:true}));
   audioInit();
-  const stream=cv.captureStream(30);
+  const stream=(window.Auto&&Auto.sideOn()?Auto.sideCanvas():cvs).captureStream(30);
   if(recDest&&soundOn)recDest.stream.getAudioTracks().forEach(t=>stream.addTrack(t));
   const withAudio=stream.getAudioTracks().length>0;
   applySound(false);
@@ -427,7 +433,7 @@ function lock(on){
 
 /* ---------- pizarra ---------- */
 function formation(name){
-  const rows=name.split("-").map(Number),players=[],W=cv.width,H=cv.height;
+  const rows=name.split("-").map(Number),players=[],W=cvs.width,H=cvs.height;
   for(const team of [0,1]){
     const flip=x=>team?W-x:x;
     let n=1;players.push({team,n:n++,x:flip(90),y:H/2});
@@ -444,8 +450,8 @@ function setMode(m){
   if(rec)return;
   finishDraft();sel=null;hold=null;video.pause();
   if(m!==mode){
-    if(m==="board"){videoSize=[cv.width,cv.height];cv.width=1200;cv.height=800;if(!board.players.length)board.players=formation($("formation").value)}
-    else{cv.width=videoSize[0];cv.height=videoSize[1]}
+    if(m==="board"){videoSize=[cvs.width,cvs.height];cvs.width=1200;cvs.height=800;if(!board.players.length)board.players=formation($("formation").value)}
+    else{cvs.width=videoSize[0];cvs.height=videoSize[1]}
     mode=m;
   }
   $("tabVideo").classList.toggle("on",m==="video");$("tabBoard").classList.toggle("on",m==="board");
@@ -481,7 +487,7 @@ $("setOut").onclick=()=>{outT=video.currentTime;if(inT>=outT)inT=0;changed()};
 $("export").onclick=startExport;
 $("cancel").onclick=()=>stopExport(true);
 $("undo").onclick=undo;$("redo").onclick=redo;
-function remove(){if(!sel)return say("Usa «Mover» y toca un dibujo para seleccionarlo.");checkpoint();const a=visibleShapes();a.splice(a.indexOf(sel),1);sel=null;changed()}
+function remove(){if(window.Auto&&Auto.removeSel())return;if(!sel)return say("Usa «Mover» y toca un dibujo para seleccionarlo.");checkpoint();const a=visibleShapes();a.splice(a.indexOf(sel),1);sel=null;changed()}
 $("del").onclick=remove;
 $("clear").onclick=()=>{const a=visibleShapes();if(a.length){checkpoint();a.length=0;sel=null;changed()}};
 $("png").onclick=savePng;$("saveProj").onclick=saveProject;
@@ -508,5 +514,6 @@ addEventListener("keydown",e=>{
 try{const b=JSON.parse(localStorage.getItem("pizarra:board"));if(b&&okShapes(b.shapes))board=b}catch(e){}
 renderList();requestAnimationFrame(tick);
 </script>
+<script src="auto.js"></script>
 </body>
 </html>
