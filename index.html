@@ -1,0 +1,488 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pizarra: análisis táctico de fútbol</title>
+<style>
+:root{--bg:#0f1412;--panel:#18201d;--line:#2b3833;--text:#e8efec;--muted:#93a69e;--accent:#3ddc84}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--text);font:14px system-ui,-apple-system,sans-serif;display:flex;flex-direction:column}
+header,.bar{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:8px 10px;background:var(--panel);border-bottom:1px solid var(--line)}
+header h1{font-size:15px;margin:0 10px 0 0}
+button,select,input,label.btn{background:#222c28;color:var(--text);border:1px solid var(--line);border-radius:6px;padding:6px 10px;font:inherit;cursor:pointer}
+button:hover,label.btn:hover{border-color:var(--accent)}
+button.on{background:var(--accent);color:#06210f;border-color:var(--accent)}
+button:disabled{opacity:.4;cursor:default}
+input[type=color]{padding:2px;width:40px;height:32px}
+input[type=number]{width:64px;cursor:text}
+.sep{width:1px;height:24px;background:var(--line);margin:0 4px}
+main{flex:1;display:flex;min-height:0}
+#stage{flex:1;display:flex;align-items:center;justify-content:center;min-width:0;min-height:0;padding:10px;position:relative}
+canvas{max-width:100%;max-height:100%;background:#000;border-radius:6px;touch-action:none}
+#empty{position:absolute;text-align:center;color:var(--muted);line-height:1.8;padding:20px}
+aside{width:260px;border-left:1px solid var(--line);background:var(--panel);overflow:auto;padding:10px}
+aside h2{font-size:12px;text-transform:uppercase;color:var(--muted);margin:4px 0 8px}
+.moment{border:1px solid var(--line);border-radius:6px;padding:8px;margin-bottom:6px;cursor:pointer}
+.moment.on{border-color:var(--accent)}
+.moment div{display:flex;gap:6px;align-items:center;margin-top:6px}
+.moment input[type=text]{width:100%;cursor:text}
+footer{background:var(--panel);border-top:1px solid var(--line)}
+#seek{flex:1;min-width:150px;padding:0}
+#msg{color:var(--accent);margin-left:auto}
+[hidden]{display:none!important}
+@media(max-width:800px){aside{display:none}}
+</style>
+</head>
+<body>
+<header>
+  <h1>Pizarra táctica</h1>
+  <button id="tabVideo" class="on">Video</button>
+  <button id="tabBoard">Pizarra</button>
+  <div class="sep"></div>
+  <label class="btn">Abrir video<input id="file" type="file" accept="video/*,.mov,.mkv" hidden></label>
+  <button id="png">Guardar imagen</button>
+  <button id="saveProj">Guardar proyecto</button>
+  <label class="btn">Abrir proyecto<input id="proj" type="file" accept=".json" hidden></label>
+  <span id="msg" role="status"></span>
+</header>
+<div class="bar" id="tools">
+  <button data-t="move" title="V">Mover</button>
+  <button data-t="pass" title="A" class="on">Pase</button>
+  <button data-t="run" title="C">Carrera</button>
+  <button data-t="link" title="L: clic en cada jugador, doble clic para terminar">Unir línea</button>
+  <button data-t="zone" title="Z: clic en cada esquina, doble clic para terminar">Zona</button>
+  <button data-t="ring" title="O: arrastra desde los pies">Círculo</button>
+  <button data-t="spot" title="F: arrastra desde los pies">Foco</button>
+  <button data-t="text" title="T">Texto</button>
+  <button data-t="pen" title="P">Lápiz</button>
+  <div class="sep"></div>
+  <input type="color" id="color" value="#ffe14d" title="Color">
+  <select id="width" title="Grosor"><option value="4">Fino</option><option value="7" selected>Medio</option><option value="12">Grueso</option></select>
+  <button id="undo">Deshacer</button>
+  <button id="redo">Rehacer</button>
+  <button id="del">Borrar selección</button>
+  <button id="clear">Limpiar</button>
+  <select id="formation" hidden><option>4-3-3</option><option>4-4-2</option><option>4-2-3-1</option><option>3-5-2</option></select>
+  <button id="reset" hidden>Colocar equipos</button>
+</div>
+<main>
+  <div id="stage">
+    <canvas id="cv" width="1280" height="720"></canvas>
+    <div id="empty"><b>Arrastra aquí un video o usa «Abrir video».</b><br>El video no se sube a internet: se abre solo en tu computador.<br>Pausa en una jugada y dibuja encima.</div>
+  </div>
+  <aside id="side">
+    <h2>Momentos dibujados</h2>
+    <div id="list"></div>
+  </aside>
+</main>
+<footer id="player">
+  <div class="bar">
+    <button id="play">▶ Reproducir</button>
+    <button id="back" title="←">−1 s</button>
+    <button id="prevF" title=",">‹ cuadro</button>
+    <button id="nextF" title=".">cuadro ›</button>
+    <button id="fwd" title="→">+1 s</button>
+    <input id="seek" type="range" min="0" max="1" step="0.001" value="0" aria-label="Posición del video">
+    <span id="time">0:00 / 0:00</span>
+    <select id="rate" title="Velocidad"><option value="0.25">0,25×</option><option value="0.5">0,5×</option><option value="1" selected>1×</option><option value="2">2×</option></select>
+  </div>
+  <div class="bar">
+    <span>Recorte:</span>
+    <button id="setIn">Inicio aquí</button>
+    <button id="setOut">Final aquí</button>
+    <span id="range">todo el video</span>
+    <button id="export">Exportar video</button>
+    <button id="cancel" hidden>Cancelar</button>
+  </div>
+</footer>
+<script>
+"use strict";
+const $=id=>document.getElementById(id);
+const cv=$("cv"),ctx=cv.getContext("2d");
+const video=document.createElement("video");
+video.muted=true;video.playsInline=true;video.preload="auto";
+let mode="video",tool="pass",moments=[],board={shapes:[],players:[]};
+let videoName="",inT=0,outT=0,draft=null,sel=null,drag=null,undoStack=[],redoStack=[];
+let hold=null,done=new Set(),lastT=0,rec=null,dirty=true;
+
+const fmt=t=>{t=Math.max(0,t||0);const h=Math.floor(t/3600),m=Math.floor(t/60)%60,s=Math.floor(t%60);
+  return (h?h+":"+String(m).padStart(2,"0"):m)+":"+String(s).padStart(2,"0")};
+let msgTimer;
+function say(t){$("msg").textContent=t;clearTimeout(msgTimer);msgTimer=setTimeout(()=>$("msg").textContent="",5000)}
+
+/* ---------- datos ---------- */
+const momentAt=t=>moments.find(m=>Math.abs(m.t-t)<0.03);
+function visibleShapes(){
+  if(mode==="board")return board.shapes;
+  if(hold)return hold.m.shapes;
+  if(!video.paused)return [];
+  return momentAt(video.currentTime)?.shapes||[];
+}
+function ensureShapes(){
+  if(mode==="board")return board.shapes;
+  let m=momentAt(video.currentTime);
+  if(!m){m={t:video.currentTime,hold:3,name:"",shapes:[]};moments.push(m);moments.sort((a,b)=>a.t-b.t)}
+  return m.shapes;
+}
+const snapshot=()=>JSON.stringify({moments,board});
+function checkpoint(){undoStack.push(snapshot());if(undoStack.length>100)undoStack.shift();redoStack=[]}
+function restore(s){const d=JSON.parse(s);moments=d.moments;board=d.board;sel=null;draft=null;changed()}
+function undo(){if(draft){draft=null;dirty=true;return}if(undoStack.length){redoStack.push(snapshot());restore(undoStack.pop())}}
+function redo(){if(redoStack.length){undoStack.push(snapshot());restore(redoStack.pop())}}
+const key=()=>"pizarra:"+videoName;
+function changed(){
+  moments=moments.filter(m=>m.shapes.length);
+  dirty=true;renderList();
+  try{localStorage.setItem("pizarra:board",JSON.stringify(board));
+      if(videoName)localStorage.setItem(key(),JSON.stringify({moments,inT,outT}))}catch(e){}
+}
+
+/* ---------- dibujo ---------- */
+const unit=()=>cv.width/1280;
+function path(pts,close){ctx.beginPath();pts.forEach((p,i)=>i?ctx.lineTo(p[0],p[1]):ctx.moveTo(p[0],p[1]));if(close)ctx.closePath()}
+function drawShape(s,selected){
+  const u=unit(),w=s.w*u,p=s.pts;
+  ctx.save();ctx.strokeStyle=ctx.fillStyle=s.color;ctx.lineWidth=w;ctx.lineCap=ctx.lineJoin="round";
+  ctx.shadowColor=selected?"#fff":"rgba(0,0,0,.6)";ctx.shadowBlur=(selected?16:4)*u;
+  if((s.type==="pass"||s.type==="run")&&p.length>1){
+    const [a,b]=p,an=Math.atan2(b[1]-a[1],b[0]-a[0]),h=w*3.5;
+    if(s.type==="run")ctx.setLineDash([w*2.2,w*1.8]);
+    path([a,[b[0]-Math.cos(an)*h*.7,b[1]-Math.sin(an)*h*.7]]);ctx.stroke();ctx.setLineDash([]);
+    path([b,[b[0]-h*Math.cos(an-.45),b[1]-h*Math.sin(an-.45)],[b[0]-h*Math.cos(an+.45),b[1]-h*Math.sin(an+.45)]],true);ctx.fill();
+  }else if(s.type==="link"){
+    path(p);ctx.stroke();p.forEach(q=>{ctx.beginPath();ctx.arc(q[0],q[1],w*1.4,0,7);ctx.fill()});
+  }else if(s.type==="zone"){
+    path(p,true);ctx.globalAlpha=.28;ctx.fill();ctx.globalAlpha=1;ctx.stroke();
+  }else if(s.type==="pen"){
+    path(p);ctx.stroke();
+  }else if((s.type==="ring"||s.type==="spot")&&p.length>1){
+    const r=Math.max(12*u,Math.hypot(p[1][0]-p[0][0],p[1][1]-p[0][1]));
+    ctx.beginPath();ctx.ellipse(p[0][0],p[0][1],r,r*.42,0,0,7);ctx.globalAlpha=.22;ctx.fill();ctx.globalAlpha=1;ctx.stroke();
+  }else if(s.type==="text"){
+    const size=w*5;ctx.font=`bold ${size}px system-ui,sans-serif`;ctx.textAlign="center";ctx.textBaseline="middle";
+    const tw=ctx.measureText(s.text).width;
+    ctx.fillStyle="rgba(10,15,13,.82)";ctx.fillRect(p[0][0]-tw/2-size*.4,p[0][1]-size*.75,tw+size*.8,size*1.5);
+    ctx.shadowBlur=0;ctx.fillStyle=s.color;ctx.fillText(s.text,p[0][0],p[0][1]);
+  }
+  ctx.restore();
+}
+function drawSpotlight(shapes){
+  const spots=shapes.filter(s=>s.type==="spot"&&s.pts.length>1);
+  if(!spots.length)return;
+  ctx.save();ctx.beginPath();ctx.rect(0,0,cv.width,cv.height);
+  for(const s of spots){
+    const [a,b]=s.pts,r=Math.max(12*unit(),Math.hypot(b[0]-a[0],b[1]-a[1]));
+    ctx.moveTo(a[0]+r,a[1]-r*1.1);ctx.ellipse(a[0],a[1]-r*1.1,r,r*1.6,0,0,Math.PI*2,true);
+  }
+  ctx.fillStyle="rgba(0,0,0,.55)";ctx.fill();ctx.restore();
+}
+function drawPitch(){
+  const W=cv.width,H=cv.height,k=(W-80)/105,X=x=>40+x*k,Y=y=>(H-68*k)/2+y*k;
+  ctx.fillStyle="#1d5c34";ctx.fillRect(0,0,W,H);
+  for(let i=0;i<10;i+=2){ctx.fillStyle="#216639";ctx.fillRect(X(i*10.5),Y(0),10.5*k,68*k)}
+  ctx.strokeStyle="rgba(255,255,255,.8)";ctx.lineWidth=2;
+  const r=(x,y,w,h)=>ctx.strokeRect(X(x),Y(y),w*k,h*k);
+  r(0,0,105,68);r(0,13.84,16.5,40.32);r(88.5,13.84,16.5,40.32);r(0,24.84,5.5,18.32);r(99.5,24.84,5.5,18.32);
+  r(-2,30.34,2,7.32);r(105,30.34,2,7.32);
+  path([[X(52.5),Y(0)],[X(52.5),Y(68)]]);ctx.stroke();
+  ctx.beginPath();ctx.arc(X(52.5),Y(34),9.15*k,0,7);ctx.stroke();
+  const a=Math.acos(5.5/9.15);
+  ctx.beginPath();ctx.arc(X(11),Y(34),9.15*k,-a,a);ctx.stroke();
+  ctx.beginPath();ctx.arc(X(94),Y(34),9.15*k,Math.PI-a,Math.PI+a);ctx.stroke();
+}
+function drawPlayers(){
+  const r=18;ctx.save();ctx.font="bold 16px system-ui,sans-serif";ctx.textAlign="center";ctx.textBaseline="middle";
+  for(const p of board.players){
+    ctx.beginPath();ctx.arc(p.x,p.y,p.team===2?10:r,0,7);
+    ctx.fillStyle=p.team===0?"#e5484d":p.team===1?"#2f6fed":"#fff";ctx.fill();
+    ctx.lineWidth=2;ctx.strokeStyle=p.team===2?"#111":"#fff";ctx.stroke();
+    if(p.n){ctx.fillStyle="#fff";ctx.fillText(p.n,p.x,p.y+1)}
+  }
+  ctx.restore();
+}
+function paint(){
+  if(mode==="board")drawPitch();
+  else if(video.readyState>=2)ctx.drawImage(video,0,0,cv.width,cv.height);
+  else ctx.clearRect(0,0,cv.width,cv.height);
+  const shapes=visibleShapes(),all=draft?shapes.concat(draft):shapes;
+  drawSpotlight(all);
+  for(const s of all)drawShape(s,s===sel);
+  if(mode==="board")drawPlayers();
+}
+
+/* ---------- ratón ---------- */
+const pos=e=>{const r=cv.getBoundingClientRect();return[(e.clientX-r.left)*cv.width/r.width,(e.clientY-r.top)*cv.height/r.height]};
+function segDist(p,a,b){const dx=b[0]-a[0],dy=b[1]-a[1],t=Math.max(0,Math.min(1,((p[0]-a[0])*dx+(p[1]-a[1])*dy)/(dx*dx+dy*dy||1)));return Math.hypot(p[0]-a[0]-t*dx,p[1]-a[1]-t*dy)}
+function hit(p){
+  const shapes=visibleShapes(),tol=14*unit();
+  for(let i=shapes.length-1;i>=0;i--){
+    const s=shapes[i],q=s.pts;
+    if(s.type==="ring"||s.type==="spot"){const r=Math.hypot(q[1][0]-q[0][0],q[1][1]-q[0][1]);if(Math.hypot(p[0]-q[0][0],(p[1]-q[0][1])/.42)<r+tol)return s}
+    else if(s.type==="text"){if(Math.abs(p[0]-q[0][0])<s.text.length*s.w*unit()*1.6+tol&&Math.abs(p[1]-q[0][1])<s.w*unit()*4+tol)return s}
+    else{const ring=s.type==="zone"?q.concat([q[0]]):q;for(let j=1;j<ring.length;j++)if(segDist(p,ring[j-1],ring[j])<tol)return s}
+  }
+  return null;
+}
+const ready=()=>mode==="board"||video.readyState>=2;
+function pauseForEdit(){if(hold||!video.paused){const t=hold?hold.m.t:video.currentTime;hold=null;video.pause();video.currentTime=t}}
+function finishDraft(){
+  if(!draft)return;
+  const d=draft;draft=null;
+  const pts=d.pts.filter((p,i)=>!i||Math.hypot(p[0]-d.pts[i-1][0],p[1]-d.pts[i-1][1])>3);
+  if(pts.length>=(d.type==="zone"?3:2)){checkpoint();d.pts=pts;ensureShapes().push(d);changed()}
+  dirty=true;
+}
+cv.addEventListener("pointerdown",e=>{
+  if(rec||!ready())return;
+  pauseForEdit();
+  const p=pos(e),style={color:$("color").value,w:+$("width").value};
+  cv.setPointerCapture(e.pointerId);
+  if(tool==="move"){
+    const pl=mode==="board"&&[...board.players].reverse().find(q=>Math.hypot(p[0]-q.x,p[1]-q.y)<22);
+    sel=pl?null:hit(p);
+    if(pl||sel)drag={pl,s:sel,last:p,before:snapshot(),moved:false};
+  }else if(tool==="text"){
+    const text=prompt("Texto:");
+    if(text&&text.trim()){checkpoint();ensureShapes().push({type:"text",pts:[p],text:text.trim().slice(0,80),...style});changed()}
+  }else if(tool==="link"||tool==="zone"){
+    if(!draft)draft={type:tool,pts:[p,p],...style};
+    else{draft.pts[draft.pts.length-1]=p;draft.pts.push(p)}
+  }else draft={type:tool,pts:tool==="pen"?[p]:[p,p],...style};
+  dirty=true;
+});
+cv.addEventListener("pointermove",e=>{
+  const p=pos(e);
+  if(drag){
+    const dx=p[0]-drag.last[0],dy=p[1]-drag.last[1];drag.last=p;drag.moved=true;
+    if(drag.pl){drag.pl.x+=dx;drag.pl.y+=dy}else drag.s.pts=drag.s.pts.map(q=>[q[0]+dx,q[1]+dy]);
+    dirty=true;
+  }else if(draft){
+    if(draft.type==="pen")draft.pts.push(p);else draft.pts[draft.pts.length-1]=p;
+    dirty=true;
+  }
+});
+cv.addEventListener("pointerup",()=>{
+  if(drag){if(drag.moved){undoStack.push(drag.before);redoStack=[];changed()}drag=null}
+  else if(draft&&draft.type!=="link"&&draft.type!=="zone")finishDraft();
+});
+cv.addEventListener("dblclick",finishDraft);
+
+/* ---------- reproducción ---------- */
+function play(){
+  if(!videoName)return;
+  finishDraft();sel=null;
+  if(hold){hold=null;return}
+  if(!video.paused){video.pause();return}
+  if(video.ended||(outT&&video.currentTime>=outT-.02))seekTo(inT);
+  const t=video.currentTime;
+  done=new Set(moments.filter(m=>m.t<t-.03));lastT=t;
+  video.play().catch(()=>say("No se pudo reproducir este video."));
+}
+function seekTo(t){
+  hold=null;draft=null;sel=null;
+  if(!video.paused)video.pause();
+  video.currentTime=Math.max(0,Math.min(video.duration||0,t));dirty=true;
+}
+function tick(now){
+  if(mode==="video"&&videoName){
+    if(hold){
+      if(now>=hold.until&&!video.seeking){hold=null;video.play()}
+      dirty=true;
+    }else if(!video.paused){
+      const t=video.currentTime;
+      const m=moments.find(m=>!done.has(m)&&m.t>=lastT-.05&&m.t<=t);
+      if(m){done.add(m);video.pause();video.currentTime=m.t;hold={m,until:now+m.hold*1000};lastT=m.t}
+      else{lastT=t;if(outT&&t>=outT){video.pause();if(rec)stopExport()}}
+      dirty=true;
+    }else if(video.ended&&rec)stopExport();
+    $("seek").value=video.currentTime;
+    $("time").textContent=fmt(video.currentTime)+" / "+fmt(video.duration);
+  }
+  $("play").textContent=(video.paused&&!hold)?"▶ Reproducir":"⏸ Pausar";
+  if(dirty||rec){dirty=false;paint();markList()}
+  requestAnimationFrame(tick);
+}
+
+/* ---------- lista de momentos ---------- */
+function renderList(){
+  const list=$("list");list.textContent="";
+  if(!moments.length){list.textContent="Pausa el video y dibuja: el momento aparece aquí. Al reproducir, el video se congela en él.";return}
+  for(const m of moments){
+    const box=document.createElement("div");box.className="moment";box.m=m;
+    const name=document.createElement("input");name.type="text";name.value=m.name;name.placeholder="Nombre (ej. salida de balón)";
+    name.onchange=()=>{m.name=name.value;changed()};
+    const row=document.createElement("div");
+    const when=document.createElement("b");when.textContent=fmt(m.t);
+    const h=document.createElement("input");h.type="number";h.min=0;h.max=60;h.step=.5;h.value=m.hold;h.title="Segundos congelado";
+    h.onchange=()=>{m.hold=Math.max(0,Math.min(60,+h.value||0));changed()};
+    const x=document.createElement("button");x.textContent="Borrar";
+    x.onclick=e=>{e.stopPropagation();checkpoint();moments.splice(moments.indexOf(m),1);changed()};
+    row.append(when,h,"s",x);box.append(name,row);
+    box.onclick=e=>{if(e.target.tagName!=="INPUT")seekTo(m.t)};
+    list.append(box);
+  }
+}
+function markList(){
+  for(const b of $("list").children)b.classList.toggle("on",!!b.m&&Math.abs(b.m.t-video.currentTime)<.03);
+  $("range").textContent=videoName&&(inT>0||outT<video.duration-.05)?fmt(inT)+" a "+fmt(outT)+" ("+Math.round(outT-inT)+" s)":"todo el video";
+}
+
+/* ---------- archivos ---------- */
+function loadVideo(f){
+  if(rec||!f)return;
+  if(video.src)URL.revokeObjectURL(video.src);
+  videoName="";moments=[];undoStack=[];redoStack=[];hold=null;draft=null;
+  const name=f.name+":"+f.size;
+  video.onloadeddata=()=>{
+    video.onloadeddata=null;
+    const k=Math.min(1,1920/video.videoWidth);
+    videoName=name;inT=0;outT=video.duration;
+    try{const d=JSON.parse(localStorage.getItem(key()));if(d){moments=d.moments;inT=d.inT;outT=d.outT;say("Recuperé tus dibujos anteriores de este video.")}}catch(e){}
+    setMode("video");
+    cv.width=Math.round(video.videoWidth*k/2)*2;cv.height=Math.round(video.videoHeight*k/2)*2;
+    $("seek").max=video.duration;renderList();dirty=true;
+  };
+  video.onerror=()=>say("Tu navegador no puede abrir este formato. Convierte el video a MP4 (H.264).");
+  video.src=URL.createObjectURL(f);video.load();
+}
+video.onseeked=()=>dirty=true;
+function download(blob,name){
+  const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download=name;a.click();
+  setTimeout(()=>URL.revokeObjectURL(a.href),10000);
+}
+function savePng(){
+  if(!ready())return say("Primero abre un video.");
+  const s=sel;sel=null;paint();sel=s;
+  cv.toBlob(b=>download(b,mode==="board"?"pizarra.png":"jugada-"+fmt(video.currentTime).replace(/:/g,"-")+".png"));dirty=true;
+}
+function saveProject(){
+  download(new Blob([JSON.stringify({version:1,moments,board,inT,outT},null,1)],{type:"application/json"}),"proyecto-tactico.json");
+}
+const TYPES=["pass","run","link","zone","ring","spot","text","pen"];
+const okShapes=a=>Array.isArray(a)&&a.every(s=>s&&TYPES.includes(s.type)&&Array.isArray(s.pts)&&s.pts.length&&s.pts.every(p=>Array.isArray(p)&&p.every(Number.isFinite)));
+async function loadProject(f){
+  try{
+    const d=JSON.parse(await f.text());
+    if(d.version!==1||!d.moments.every(m=>Number.isFinite(m.t)&&okShapes(m.shapes))||!okShapes(d.board.shapes)||!Array.isArray(d.board.players))throw 0;
+    checkpoint();moments=d.moments;board=d.board;
+    if(videoName&&d.outT){inT=d.inT;outT=Math.min(d.outT,video.duration)}
+    changed();say("Proyecto cargado.");
+  }catch(e){say("Ese archivo no es un proyecto válido.")}
+}
+
+/* ---------- exportar video ---------- */
+async function startExport(){
+  if(!videoName||mode!=="video")return say("Primero abre un video.");
+  if(!window.MediaRecorder)return say("Este navegador no puede exportar video. Usa Chrome.");
+  finishDraft();
+  const type=["video/mp4;codecs=avc1.640028","video/mp4","video/webm;codecs=vp9","video/webm"].find(t=>MediaRecorder.isTypeSupported(t));
+  seekTo(inT);
+  if(video.seeking)await new Promise(r=>video.addEventListener("seeked",r,{once:true}));
+  const chunks=[],r=new MediaRecorder(cv.captureStream(30),{mimeType:type,videoBitsPerSecond:8e6});
+  r.ondataavailable=e=>e.data.size&&chunks.push(e.data);
+  r.onstop=()=>{
+    const cancelled=r.cancelled;rec=null;lock(false);
+    if(!cancelled){download(new Blob(chunks,{type}),"analisis."+(type.includes("mp4")?"mp4":"webm"));say("Video exportado a tu carpeta de descargas.")}
+  };
+  rec=r;lock(true);r.start(1000);
+  $("rate").value="1";video.playbackRate=1;
+  play();
+  say("Exportando en tiempo real. No cambies de pestaña.");
+}
+function stopExport(cancel){
+  if(!rec||rec.state==="inactive")return;
+  const t=video.currentTime,m=moments.find(m=>!done.has(m)&&Math.abs(m.t-t)<.1);
+  if(m&&!cancel){done.add(m);video.currentTime=m.t;hold={m,until:performance.now()+m.hold*1000};return}
+  rec.cancelled=cancel;video.pause();hold=null;rec.stop();
+}
+function lock(on){
+  for(const e of document.querySelectorAll("button,select,input"))e.disabled=on;
+  $("cancel").hidden=!on;$("cancel").disabled=false;
+}
+
+/* ---------- pizarra ---------- */
+function formation(name){
+  const rows=name.split("-").map(Number),players=[],W=cv.width,H=cv.height;
+  for(const team of [0,1]){
+    const flip=x=>team?W-x:x;
+    let n=1;players.push({team,n:n++,x:flip(90),y:H/2});
+    rows.forEach((count,i)=>{
+      const x=190+i*(340/(rows.length-1||1));
+      for(let j=0;j<count;j++)players.push({team,n:n++,x:flip(x),y:H*(j+1)/(count+1)});
+    });
+  }
+  players.push({team:2,n:"",x:W/2,y:H/2});
+  return players;
+}
+let videoSize=[1280,720];
+function setMode(m){
+  if(rec)return;
+  finishDraft();sel=null;hold=null;video.pause();
+  if(m!==mode){
+    if(m==="board"){videoSize=[cv.width,cv.height];cv.width=1200;cv.height=800;if(!board.players.length)board.players=formation($("formation").value)}
+    else{cv.width=videoSize[0];cv.height=videoSize[1]}
+    mode=m;
+  }
+  $("tabVideo").classList.toggle("on",m==="video");$("tabBoard").classList.toggle("on",m==="board");
+  $("player").hidden=$("side").hidden=m==="board";
+  $("formation").hidden=$("reset").hidden=m!=="board";
+  $("empty").hidden=m==="board"||!!videoName;
+  dirty=true;
+}
+function setTool(t){
+  finishDraft();tool=t;sel=null;dirty=true;
+  for(const b of document.querySelectorAll("[data-t]"))b.classList.toggle("on",b.dataset.t===t);
+  if(t==="link"||t==="zone")say("Haz clic en cada punto y doble clic para terminar.");
+}
+
+/* ---------- controles ---------- */
+document.querySelectorAll("[data-t]").forEach(b=>b.onclick=()=>setTool(b.dataset.t));
+$("file").onchange=e=>{loadVideo(e.target.files[0]);e.target.value=""};
+$("proj").onchange=e=>{if(e.target.files[0])loadProject(e.target.files[0]);e.target.value=""};
+addEventListener("dragover",e=>e.preventDefault());
+addEventListener("drop",e=>{e.preventDefault();loadVideo(e.dataTransfer.files[0])});
+$("tabVideo").onclick=()=>setMode("video");
+$("tabBoard").onclick=()=>setMode("board");
+$("play").onclick=play;
+$("back").onclick=()=>seekTo(video.currentTime-1);
+$("fwd").onclick=()=>seekTo(video.currentTime+1);
+$("prevF").onclick=()=>seekTo(video.currentTime-1/25);
+$("nextF").onclick=()=>seekTo(video.currentTime+1/25);
+$("seek").oninput=e=>seekTo(+e.target.value);
+$("rate").onchange=e=>video.playbackRate=+e.target.value;
+$("setIn").onclick=()=>{inT=video.currentTime;if(outT<=inT)outT=video.duration||0;changed()};
+$("setOut").onclick=()=>{outT=video.currentTime;if(inT>=outT)inT=0;changed()};
+$("export").onclick=startExport;
+$("cancel").onclick=()=>stopExport(true);
+$("undo").onclick=undo;$("redo").onclick=redo;
+function remove(){if(!sel)return say("Usa «Mover» y toca un dibujo para seleccionarlo.");checkpoint();const a=visibleShapes();a.splice(a.indexOf(sel),1);sel=null;changed()}
+$("del").onclick=remove;
+$("clear").onclick=()=>{const a=visibleShapes();if(a.length){checkpoint();a.length=0;sel=null;changed()}};
+$("png").onclick=savePng;$("saveProj").onclick=saveProject;
+$("reset").onclick=()=>{checkpoint();board.players=formation($("formation").value);changed()};
+$("formation").onchange=()=>$("reset").onclick();
+addEventListener("keydown",e=>{
+  if(rec||/INPUT|SELECT/.test(e.target.tagName)&&e.target.type!=="range")return;
+  const k=e.key.toLowerCase();
+  if((e.metaKey||e.ctrlKey)&&k==="z"){e.preventDefault();e.shiftKey?redo():undo();return}
+  if(e.metaKey||e.ctrlKey)return;
+  const map={v:"move",a:"pass",c:"run",l:"link",z:"zone",o:"ring",f:"spot",t:"text",p:"pen"};
+  if(map[k])setTool(map[k]);
+  else if(k===" "){e.preventDefault();if(mode==="video")play()}
+  else if(k==="enter")finishDraft();
+  else if(k==="escape"){draft=null;sel=null;dirty=true}
+  else if(k==="delete"||k==="backspace"){e.preventDefault();remove()}
+  else if(mode==="video"){
+    if(k==="arrowleft"){e.preventDefault();$("back").onclick()}
+    if(k==="arrowright"){e.preventDefault();$("fwd").onclick()}
+    if(k===",")$("prevF").onclick();
+    if(k===".")$("nextF").onclick();
+  }
+});
+try{const b=JSON.parse(localStorage.getItem("pizarra:board"));if(b&&okShapes(b.shapes))board=b}catch(e){}
+renderList();requestAnimationFrame(tick);
+</script>
+</body>
+</html>
