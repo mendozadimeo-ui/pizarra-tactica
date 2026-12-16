@@ -6,6 +6,8 @@ A page for analysing football on your own videos. Everything runs in your browse
 
 **Automatic:** mark the pitch (4+ points), analyse the trim, and the page detects players, tracks them, splits the teams by shirt colour and computes possession, passes, space control, team shape, defensive line, speeds and heatmaps, with a 2D pitch. Everything can be corrected by hand.
 
+When you open a video you can cut it to the part you need (e.g. 0:33 to 2:29). Images (JPG/PNG) can be opened and drawn on. Long analyses can be done in parts and are saved in the browser.
+
 Use the **EN/ES** button in the header to switch language.
 
 Limits: it only measures what is on camera; detection uses a general model (not football-trained) and the ball is almost never detected on its own, so possession and passes are approximate. Detection needs the page opened from its web address and a WebGPU browser. On an integrated-GPU laptop, expect roughly 19 s of analysis per second of video.
@@ -29,3 +31,5 @@ Límites: mide solo lo que sale en cámara; la detección usa un modelo general 
 - OpenCV.js 4.10.0 (Apache-2.0)
 
 Las licencias están en `lib/LICENSE-*.txt`.
+
+**Cortar e imágenes:** al abrir un video puedes cortarlo al tramo que necesitas (ej. 0:33 a 2:29); también se abren imágenes para dibujar encima. El análisis largo se puede hacer por partes y queda guardado en el navegador.

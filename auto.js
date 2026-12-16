@@ -216,11 +216,14 @@ function torsoColor(data,W,H,d){
 /* ---------- análisis completo ---------- */
 async function analyze(){
   if(S.busy)return;
+  if(still)return say("El análisis automático es para videos; en una imagen puedes dibujar.");
   if(!S.calib)return say("Primero marca la cancha (botón «1. Marcar cancha»).");
   const[mode,tileS0,step0]=$("aQual").value.split("|"),tileS=+tileS0,step=+step0,doDetect=tileS>0;
   const t0=S.calib.t,t1=Math.min(outT||video.duration,video.duration);
   if(t1-t0<step)return say("El recorte es muy corto: pon el final después del cuadro donde marcaste la cancha.");
   S.busy=true;S.cancel=false;setBusy(true);
+  const gen=S.gen,old=S.rec,oldAtk=S.atk.slice(),oldTeams=JSON.parse(JSON.stringify(S.teams)),oldFound=S.teamsFound;
+  let partial=false;
   const status=m=>{$("aStatus").textContent=m};
   let av=null;
   try{
@@ -231,7 +234,8 @@ async function analyze(){
     const n=Math.floor((t1-t0)/step+1e-6)+1,recs=[],tStart=performance.now();
     let P=S.calib.P.slice(),prev=null;
     for(let i=0;i<n;i++){
-      if(S.cancel)throw new Error("Análisis cancelado.");
+      if(S.gen!==gen)return;
+      if(S.cancel){if(recs.length<2)throw new Error("Análisis cancelado.");partial=true;break}
       const t=t0+i*step;
       let img,work;
       if(i===0){await seekEl(av,t+0.001);work=grab(av);img=analyseImage(work);prev=img}
@@ -266,23 +270,41 @@ async function analyze(){
       await new Promise(r=>setTimeout(r,0));
     }
     if(prev)prev.gray.delete();
+    if(S.gen!==gen)return;
     status("Siguiendo jugadores y equipos…");
     S.step=step;S.rec=recs;
-    track();teams();ballTrack();derive();
+    track();teams();ballTrack();
+    if(old)mergeParts(old,oldTeams,oldAtk,oldFound);
+    derive();
     S.ver++;persist();
     const np=recs.reduce((a,r)=>a+r.pl.length,0)/recs.length;
     status(`Listo: ${recs.length} cuadros, ${np.toFixed(1)} jugadores por cuadro.`);
-    say("Análisis terminado. Usa los botones «Ver» para mostrar cada cosa.");
+    say(partial?"Análisis detenido: guardé lo que alcanzó a analizar.":"Análisis terminado. Usa los botones «Ver» para mostrar cada cosa.");
     $("vPl").classList.add("on");S.show.players=true;
     setTool("pmove");A.snap();
   }catch(e){
     status("");say(String(e.message||e));
-    if(S.rec&&!S.rec[0].pl)S.rec=null;
+    if(S.gen===gen&&S.rec&&!S.rec[0].pl)S.rec=old;
   }finally{
     if(av){av.removeAttribute("src");av.load()}
     S.busy=false;setBusy(false);dirty=true;renderStats();
   }
 }
+
+/* une el tramo nuevo con lo ya analizado; lo que se repite se reemplaza */
+function mergeParts(old,oldTeams,oldAtk,oldFound){
+  const recs=S.rec,a=recs[0].t-S.step/2,b=recs[recs.length-1].t+S.step/2;
+  const keep=old.filter(r=>r.t<a||r.t>b);
+  if(!keep.length)return;
+  const top=keep.reduce((m,r)=>r.pl.reduce((n,p)=>Math.max(n,p.id),m),0);
+  const d=(x,y)=>Math.hypot(x[0]-y[0],x[1]-y[1],x[2]-y[2]),n=S.teams;
+  const swap=oldFound&&S.teamsFound&&d(n[0].rgb,oldTeams[1].rgb)+d(n[1].rgb,oldTeams[0].rgb)<d(n[0].rgb,oldTeams[0].rgb)+d(n[1].rgb,oldTeams[1].rgb);
+  recs.forEach(r=>r.pl.forEach(p=>{p.id+=top;if(swap&&p.team<2)p.team=1-p.team}));
+  if(oldFound){S.teams=oldTeams;S.teamsFound=true}
+  S.atk=oldAtk;$("aAtk").value=String(oldAtk[0]);
+  S.rec=keep.concat(recs).sort((x,y)=>x.t-y.t);
+}
+const joined=(a,b)=>b.t-a.t<=1.01;
 
 /* ---------- seguimiento de jugadores (en metros) ---------- */
 const dEn=(a,b)=>a&&b?dE(a,b):0;
@@ -410,7 +432,7 @@ function derive(){
     let top=0,sprints=0,run=0,runT=0;
     arr.forEach(([i,p],k)=>{
       const a=arr[k-1],b=arr[k+1];let v=null;
-      const ca=a&&a[0]===i-1,cb=b&&b[0]===i+1;
+      const ca=a&&a[0]===i-1&&joined(R[i-1],R[i]),cb=b&&b[0]===i+1&&joined(R[i],R[i+1]);
       if(ca&&cb)v=hyp(b[1],a[1])/(R[i+1].t-R[i-1].t);
       else if(cb)v=hyp(b[1],p)/(R[i+1].t-R[i].t);
       else if(ca)v=hyp(p,a[1])/(R[i].t-R[i-1].t);
@@ -422,8 +444,9 @@ function derive(){
     if(run&&arr.length&&R[arr[arr.length-1][0]].t-runT+S.step>=1)sprints++;
     S.tracks.set(id,{id,team:arr[0][1].team,top,sprints,n:arr.length});
   }
-  const poss=[0,0],pass=[0,0];let last=null;
+  const poss=[0,0],pass=[0,0];let last=null,before=null;
   for(const r of R){
+    if(before&&!joined(before,r))last=null;before=r;
     r.own=null;
     if(r.ball){let bd=2.5;for(const p of r.pl)if(p.team<2){const d=Math.hypot(p.x-r.ball.x,p.y-r.ball.y);if(d<bd){bd=d;r.own={id:p.id,team:p.team}}}}
     if(r.own){poss[r.own.team]++;if(last&&last.team===r.own.team&&last.id!==r.own.id)pass[r.own.team]++;last=r.own}
@@ -495,9 +518,10 @@ function heatOf(team){
 /* ---------- interpolación en el tiempo ---------- */
 function frameAt(t){
   const R=S.rec;if(!R||!R.length||S.busy)return null;
-  if(t<R[0].t-1e-3||t>R[R.length-1].t+S.step*0.5)return null;
+  if(t<R[0].t-1e-3||t>R[R.length-1].t+1.01)return null;
   let i=0;while(i<R.length-1&&R[i+1].t<=t+1e-6)i++;
-  const a=R[i],b=R[i+1]||null;
+  const a=R[i],b=R[i+1]&&joined(a,R[i+1])?R[i+1]:null;
+  if(!b&&t>a.t+S.step*0.5)return null;
   if(!b)return{a,b:null,u:0,near:a,i,P:a.P,t};
   const u=clamp((t-a.t)/(b.t-a.t),0,1);
   return{a,b,u,near:u<0.5?a:b,i:u<0.5?i:i+1,P:a.P.map((v,k)=>v+(b.P[k]-v)*u),t};
@@ -733,7 +757,7 @@ async function snapToLines(){
 }
 function saveCalib(){
   if(!S.fit)return calibStatus("Todavía no hay un ajuste válido.");
-  S.calib={t:S.calT,P:S.fit.P.slice()};S.rec=null;S.sel=null;persist();
+  S.calib={t:S.calT,P:S.fit.P.slice()};S.sel=null;persist();
   calibStatus("Cancha guardada. Ahora pulsa «2. Analizar recorte».");
   $("aStatus").textContent="Cancha lista en "+fmt(S.calT)+".";
   if(inT>S.calT){inT=S.calT;changed()}
@@ -860,10 +884,30 @@ A.load=function(d){
     renderStats();dirty=true;
   }catch(e){say("No pude cargar el análisis guardado.")}
 };
-function persist(){try{if(videoName)localStorage.setItem("pizarra:auto:"+videoName,JSON.stringify(A.serialize()))}catch(e){}}
-A.restore=function(){try{const d=JSON.parse(localStorage.getItem("pizarra:auto:"+videoName));if(d)A.load(d)}catch(e){}};
+/* IndexedDB: un análisis largo no cabe en localStorage */
+let dbP=null;
+const db=()=>dbP||(dbP=new Promise((res,rej)=>{const q=indexedDB.open("pizarra",1);q.onupgradeneeded=()=>q.result.createObjectStore("auto");q.onsuccess=()=>res(q.result);q.onerror=()=>rej(q.error)}));
+const idb=(mode,fn)=>db().then(d=>new Promise((res,rej)=>{const tx=d.transaction("auto",mode),q=fn(tx.objectStore("auto"));tx.oncomplete=()=>res(q.result);tx.onerror=tx.onabort=()=>rej(tx.error)}));
+function persist(){
+  if(!videoName)return;
+  const name=videoName,d=A.serialize();
+  idb("readwrite",o=>d?o.put(d,name):o.delete(name)).then(()=>localStorage.removeItem("pizarra:auto:"+name)).catch(()=>say("No pude guardar el análisis en este navegador: usa «Guardar proyecto»."));
+}
+A.restore=async function(){
+  const name=videoName,gen=S.gen;
+  try{
+    let d=await idb("readonly",o=>o.get(name)).catch(()=>null);
+    if(!d)d=JSON.parse(localStorage.getItem("pizarra:auto:"+name));
+    if(d&&S.gen===gen&&videoName===name)A.load(d);
+  }catch(e){}
+};
+A.clear=function(){
+  if(S.busy||!S.rec)return;
+  if(!confirm(window.tr?tr("¿Borrar el análisis de este video?"):"¿Borrar el análisis de este video?"))return;
+  S.rec=null;S.tracks=null;S.hist=[];S.sel=null;S.F=null;S.heat=null;persist();$("aStatus").textContent="";renderStats();dirty=true;
+};
 A.reset=function(){
-  S.cancel=true;S.rec=null;S.calib=null;S.fit=null;S.pts={};S.cur=null;S.sel=null;S.hist=[];S.tracks=null;S.F=null;S.heat=null;
+  S.gen=(S.gen||0)+1;S.cancel=true;S.rec=null;S.calib=null;S.fit=null;S.pts={};S.cur=null;S.sel=null;S.hist=[];S.tracks=null;S.F=null;S.heat=null;
   if($("aStatus"))$("aStatus").textContent="";renderStats();
 };
 
@@ -892,7 +936,7 @@ function buildUI(){
     <option value="normal|720|0.34">Normal (3 por segundo)</option>
     <option value="fino|540|0.34">Detallado (más lento)</option>
     <option value="cam|0|0.5">Solo cámara: jugadores a mano</option></select>
-  <button id="aRun">2. Analizar recorte</button><button id="aCancel" hidden>Cancelar análisis</button>
+  <button id="aRun">2. Analizar recorte</button><button id="aClear">Borrar análisis</button><button id="aCancel" hidden>Cancelar análisis</button>
   <span id="aStatus" style="color:#3ddc84"></span>
   <div class="sep"></div><span>Ver:</span>
   <button id="vPl" class="on">Jugadores</button>
@@ -930,6 +974,7 @@ function buildUI(){
   bind("aDel",()=>{if(!A.removeSel())say("Con «Editar jugadores», toca un jugador y luego «Quitar jugador». Con «Marcar balón», quita el balón del cuadro.")});
   bind("aUndo",A.undoEdit);bind("aPrev",()=>A.snap(-1));bind("aNext",()=>A.snap(1));
   bind("cSnap",snapToLines);bind("cSave",saveCalib);
+  bind("aClear",()=>A.clear());
   bind("cClear",()=>{S.pts={};S.fit=null;S.cur=null;drawDiagram();calibStatus("Puntos borrados.");dirty=true});
   $("aL").onchange=()=>{S.L=clamp(+$("aL").value||105,90,120);S.fit=null;refit();drawDiagram();dirty=true};
   $("aW").onchange=()=>{S.W=clamp(+$("aW").value||68,45,90);S.fit=null;refit();drawDiagram();dirty=true};

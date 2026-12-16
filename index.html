@@ -31,10 +31,13 @@ aside h2{font-size:12px;text-transform:uppercase;color:var(--muted);margin:4px 0
 footer{background:var(--panel);border-top:1px solid var(--line)}
 #seek{flex:1;min-width:150px;padding:0}
 #msg{color:var(--accent);margin-left:auto}
+#cutbox{position:absolute;z-index:5;left:50%;top:50%;transform:translate(-50%,-50%);background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:14px;width:min(320px,92%);box-sizing:border-box}
+#cutbox p{margin:6px 0;font-size:12px;opacity:.75}#cutbox label{display:inline-block;margin:0 10px 10px 0}#cutbox input{width:80px}#cutbox div{display:flex;gap:8px;flex-wrap:wrap}
+#stage{position:relative}
 [hidden]{display:none!important}
 @media(max-width:800px){main{flex-direction:column;overflow:auto}aside{width:auto;border-left:0;border-top:1px solid var(--line);overflow:visible}#stage{flex:none;height:60vh}}
 </style>
-<script src="i18n.js?v=3"></script>
+<script src="i18n.js?v=4"></script>
 </head>
 <body>
 <header>
@@ -42,7 +45,7 @@ footer{background:var(--panel);border-top:1px solid var(--line)}
   <button id="tabVideo" class="on">Video</button>
   <button id="tabBoard">Pizarra</button>
   <div class="sep"></div>
-  <label class="btn">Abrir video<input id="file" type="file" accept="video/*,.mov,.mkv" hidden></label>
+  <label class="btn">Abrir video o imagen<input id="file" type="file" accept="video/*,image/*,.mov,.mkv" hidden></label>
   <button id="png">Guardar imagen</button>
   <button id="saveProj">Guardar proyecto</button>
   <label class="btn">Abrir proyecto<input id="proj" type="file" accept=".json" hidden></label>
@@ -71,7 +74,8 @@ footer{background:var(--panel);border-top:1px solid var(--line)}
 <main>
   <div id="stage">
     <canvas id="cv" width="1280" height="720"></canvas>
-    <div id="empty"><b>Arrastra aquí un video o usa «Abrir video».</b><br>El video no se sube a internet: se abre solo en tu computador.<br>Pausa en una jugada y dibuja encima.</div>
+    <form id="cutbox" hidden><b>Cortar antes de empezar</b><p>Escribe el tramo que quieres editar (ej. 0:33 a 2:29).</p><label>Desde <input id="cutA" inputmode="numeric" autocomplete="off"></label><label>Hasta <input id="cutB" inputmode="numeric" autocomplete="off"></label><div><button id="cutOk">Cortar</button><button id="cutAll" type="button">Usar todo el video</button></div></form>
+    <div id="empty"><b>Arrastra aquí un video o una imagen.</b><br>Nada se sube a internet: se abre solo en tu computador.<br>Pausa en una jugada y dibuja encima.</div>
   </div>
   <aside id="side">
     <h2>Momentos dibujados</h2>
@@ -92,6 +96,7 @@ footer{background:var(--panel);border-top:1px solid var(--line)}
   </div>
   <div class="bar">
     <span>Recorte:</span>
+    <button id="cut">✂ Cortar video</button>
     <button id="setIn">Inicio aquí</button>
     <button id="setOut">Final aquí</button>
     <span id="range">todo el video</span>
@@ -125,6 +130,7 @@ function applySound(speakers=true){
 let mode="video",tool="pass",moments=[],board={shapes:[],players:[]};
 let videoName="",inT=0,outT=0,draft=null,sel=null,drag=null,undoStack=[],redoStack=[];
 let hold=null,done=new Set(),lastT=0,rec=null,dirty=true;
+let still=null,clipA=0,clipB=0;
 
 const fmt=t=>{t=Math.max(0,t||0);const h=Math.floor(t/3600),m=Math.floor(t/60)%60,s=Math.floor(t%60);
   return (h?h+":"+String(m).padStart(2,"0"):m)+":"+String(s).padStart(2,"0")};
@@ -155,7 +161,7 @@ function changed(){
   moments=moments.filter(m=>m.shapes.length);
   dirty=true;renderList();
   try{localStorage.setItem("pizarra:board",JSON.stringify(board));
-      if(videoName)localStorage.setItem(key(),JSON.stringify({moments,inT,outT}))}catch(e){}
+      if(videoName)localStorage.setItem(key(),JSON.stringify({moments,inT,outT,clipA,clipB}))}catch(e){}
 }
 
 /* ---------- dibujo ---------- */
@@ -223,6 +229,7 @@ function drawPlayers(){
 }
 function paint(){
   if(mode==="board")drawPitch();
+  else if(still)ctx.drawImage(still,0,0,cvs.width,cvs.height);
   else if(video.readyState>=2)ctx.drawImage(video,0,0,cvs.width,cvs.height);
   else ctx.clearRect(0,0,cvs.width,cvs.height);
   const A_=window.Auto&&mode==="video"&&videoName;
@@ -247,7 +254,7 @@ function hit(p){
   }
   return null;
 }
-const ready=()=>mode==="board"||video.readyState>=2;
+const ready=()=>mode==="board"||!!still||video.readyState>=2;
 function pauseForEdit(){if(hold||!video.paused){const t=hold?hold.m.t:video.currentTime;hold=null;video.pause();video.currentTime=t}}
 function finishDraft(){
   if(!draft)return;
@@ -296,11 +303,11 @@ cvs.addEventListener("dblclick",finishDraft);
 
 /* ---------- reproducción ---------- */
 function play(){
-  if(!videoName)return;
+  if(!videoName||still)return;
   audioInit();finishDraft();sel=null;
   if(hold){hold=null;return}
   if(!video.paused){video.pause();return}
-  if(video.ended||(outT&&video.currentTime>=outT-.02))seekTo(inT);
+  if(video.ended||video.currentTime<clipA-.05||(outT&&video.currentTime>=outT-.02))seekTo(inT);
   const t=video.currentTime;
   done=new Set(moments.filter(m=>m.t<t-.03));lastT=t;
   video.play().catch(()=>say("No se pudo reproducir este video."));
@@ -308,7 +315,7 @@ function play(){
 function seekTo(t){
   hold=null;draft=null;sel=null;
   if(!video.paused)video.pause();
-  video.currentTime=Math.max(0,Math.min(video.duration||0,t));dirty=true;
+  video.currentTime=Math.max(clipA,Math.min(clipB||video.duration||0,t));dirty=true;
 }
 function tick(now){
   if(mode==="video"&&videoName){
@@ -323,7 +330,7 @@ function tick(now){
       dirty=true;
     }else if(video.ended&&rec)stopExport();
     $("seek").value=video.currentTime;
-    $("time").textContent=fmt(video.currentTime)+" / "+fmt(video.duration);
+    $("time").textContent=fmt(video.currentTime)+" / "+fmt(clipB||video.duration);
   }
   $("play").textContent=(video.paused&&!hold)?"▶ Reproducir":"⏸ Pausar";
   if(dirty||rec){dirty=false;paint();markList()}
@@ -340,8 +347,8 @@ function renderList(){
     name.onchange=()=>{m.name=name.value;changed()};
     const row=document.createElement("div");
     const when=document.createElement("b");when.textContent=fmt(m.t);
-    const h=document.createElement("input");h.type="number";h.min=0;h.max=60;h.step=.5;h.value=m.hold;h.title="Segundos congelado";
-    h.onchange=()=>{m.hold=Math.max(0,Math.min(60,+h.value||0));changed()};
+    const h=document.createElement("input");h.type="number";h.min=0;h.max=600;h.step=.5;h.value=m.hold;h.title="Segundos congelado";
+    h.onchange=()=>{m.hold=Math.max(0,Math.min(600,+h.value||0));changed()};
     const x=document.createElement("button");x.textContent="Borrar";
     x.onclick=e=>{e.stopPropagation();checkpoint();moments.splice(moments.indexOf(m),1);changed()};
     row.append(when,h,"s",x);box.append(name,row);
@@ -351,23 +358,73 @@ function renderList(){
 }
 function markList(){
   for(const b of $("list").children)b.classList.toggle("on",!!b.m&&Math.abs(b.m.t-video.currentTime)<.03);
-  $("range").textContent=videoName&&(inT>0||outT<video.duration-.05)?fmt(inT)+" a "+fmt(outT)+" ("+Math.round(outT-inT)+" s)":"todo el video";
+  $("range").textContent=videoName&&!still&&(inT>0||outT<video.duration-.05)?fmt(inT)+" a "+fmt(outT)+" ("+Math.round(outT-inT)+" s)":"todo el video";
 }
 
 /* ---------- archivos ---------- */
+/* ---------- corte al abrir ---------- */
+function parseTime(v){
+  const p=v.trim().replace(",",".").split(":");
+  if(p.length>3||!p.every(x=>/^\d+(\.\d+)?$/.test(x)))return NaN;
+  return p.reduce((s,x)=>s*60+ +x,0);
+}
+function applyClip(a,b){
+  clipA=a;clipB=b;$("seek").min=a;$("seek").max=b;
+  inT=Math.max(a,Math.min(inT,b));outT=Math.min(b,Math.max(outT,a));if(outT<=inT){inT=a;outT=b}
+  if(video.currentTime<a||video.currentTime>b)seekTo(a);
+  dirty=true;
+}
+function openCut(){
+  if(rec||still||!videoName)return;
+  video.pause();hold=null;
+  $("cutA").value=fmt(clipA);$("cutB").value=fmt(clipB);$("cutbox").hidden=false;$("cutA").focus();
+}
+$("cut").onclick=openCut;
+$("cutbox").onsubmit=e=>{
+  e.preventDefault();
+  const a=parseTime($("cutA").value);let b=parseTime($("cutB").value);
+  if(isNaN(a)||isNaN(b))return say("Escribe los tiempos así: 0:33 o 2:29.");
+  if(b>video.duration&&b-video.duration<1)b=video.duration;
+  if(a>=b||b>video.duration)return say("El final debe ser mayor que el inicio y no pasar la duración del video.");
+  inT=a;outT=b;applyClip(a,b);seekTo(a);$("cutbox").hidden=true;changed();say("Video cortado.");
+};
+$("cutAll").onclick=()=>{inT=0;outT=video.duration;applyClip(0,video.duration);$("cutbox").hidden=true;changed()};
+
+/* ---------- imágenes ---------- */
+function loadImage(f){
+  const img=new Image(),url=URL.createObjectURL(f);
+  img.onload=()=>{
+    URL.revokeObjectURL(url);
+    video.onerror=null;video.pause();video.removeAttribute("src");video.load();
+    moments=[];undoStack=[];redoStack=[];hold=null;draft=null;sel=null;if(window.Auto)Auto.reset();
+    still=img;videoName=f.name+":"+f.size;inT=outT=clipA=clipB=0;
+    try{const d=JSON.parse(localStorage.getItem(key()));if(d)moments=d.moments}catch(e){}
+    setMode("video");
+    const k=Math.min(1,1920/img.naturalWidth);
+    cvs.width=Math.round(img.naturalWidth*k/2)*2;cvs.height=Math.round(img.naturalHeight*k/2)*2;
+    renderList();dirty=true;
+  };
+  img.onerror=()=>{URL.revokeObjectURL(url);say("No pude abrir esa imagen. Usa JPG o PNG.")};
+  img.src=url;
+}
+
 function loadVideo(f){
   if(rec||!f)return;
+  if(f.type.startsWith("image/")||/\.(jpe?g|png|webp|gif|bmp|heic)$/i.test(f.name))return loadImage(f);
+  still=null;clipA=clipB=0;$("cutbox").hidden=true;
   if(video.src)URL.revokeObjectURL(video.src);
   videoName="";moments=[];undoStack=[];redoStack=[];hold=null;draft=null;if(window.Auto)Auto.reset();
   const name=f.name+":"+f.size;
   video.onloadeddata=()=>{
     video.onloadeddata=null;
     const k=Math.min(1,1920/video.videoWidth);
-    videoName=name;inT=0;outT=video.duration;
-    try{const d=JSON.parse(localStorage.getItem(key()));if(d){moments=d.moments;inT=d.inT;outT=d.outT;say("Recuperé tus dibujos anteriores de este video.")}}catch(e){}
+    videoName=name;inT=0;outT=video.duration;clipA=0;clipB=video.duration;
+    let saved=false;
+    try{const d=JSON.parse(localStorage.getItem(key()));if(d){moments=d.moments;inT=d.inT;outT=d.outT;if(d.clipB){clipA=d.clipA;clipB=Math.min(d.clipB,video.duration)}saved=true;say("Recuperé tus dibujos anteriores de este video.")}}catch(e){}
     setMode("video");
     cvs.width=Math.round(video.videoWidth*k/2)*2;cvs.height=Math.round(video.videoHeight*k/2)*2;
-    $("seek").max=video.duration;renderList();if(window.Auto)Auto.restore();dirty=true;
+    renderList();if(window.Auto)Auto.restore();applyClip(clipA,clipB);dirty=true;
+    if(!saved)openCut();
   };
   video.onerror=()=>say("Tu navegador no puede abrir este formato. Convierte el video a MP4 (H.264).");
   video.src=URL.createObjectURL(f);video.load();
@@ -380,10 +437,10 @@ function download(blob,name){
 function savePng(){
   if(!ready())return say("Primero abre un video.");
   const s=sel;sel=null;paint();sel=s;
-  cvs.toBlob(b=>download(b,mode==="board"?"pizarra.png":"jugada-"+fmt(video.currentTime).replace(/:/g,"-")+".png"));dirty=true;
+  cvs.toBlob(b=>download(b,mode==="board"?"pizarra.png":"jugada-"+fmt(still?0:video.currentTime).replace(/:/g,"-")+".png"));dirty=true;
 }
 function saveProject(){
-  download(new Blob([JSON.stringify({version:1,moments,board,inT,outT,auto:window.Auto?Auto.serialize():null},null,1)],{type:"application/json"}),"proyecto-tactico.json");
+  download(new Blob([JSON.stringify({version:1,moments,board,inT,outT,clipA,clipB,auto:window.Auto?Auto.serialize():null},null,1)],{type:"application/json"}),"proyecto-tactico.json");
 }
 const TYPES=["pass","run","link","zone","ring","spot","text","pen"];
 const okShapes=a=>Array.isArray(a)&&a.every(s=>s&&TYPES.includes(s.type)&&Array.isArray(s.pts)&&s.pts.length&&s.pts.every(p=>Array.isArray(p)&&p.every(Number.isFinite)));
@@ -392,13 +449,14 @@ async function loadProject(f){
     const d=JSON.parse(await f.text());
     if(d.version!==1||!d.moments.every(m=>Number.isFinite(m.t)&&okShapes(m.shapes))||!okShapes(d.board.shapes)||!Array.isArray(d.board.players))throw 0;
     checkpoint();moments=d.moments;board=d.board;
-    if(videoName&&d.outT){inT=d.inT;outT=Math.min(d.outT,video.duration)}
+    if(videoName&&!still&&d.outT){inT=d.inT;outT=Math.min(d.outT,video.duration);if(d.clipB)applyClip(d.clipA,Math.min(d.clipB,video.duration))}
     changed();if(d.auto&&window.Auto)Auto.load(d.auto);say("Proyecto cargado.");
   }catch(e){say("Ese archivo no es un proyecto válido.")}
 }
 
 /* ---------- exportar video ---------- */
 async function startExport(){
+  if(still)return say("Con una imagen usa «Guardar imagen».");
   if(!videoName||mode!=="video")return say("Primero abre un video.");
   if(!window.MediaRecorder)return say("Este navegador no puede exportar video. Usa Chrome.");
   finishDraft();
@@ -456,7 +514,8 @@ function setMode(m){
     mode=m;
   }
   $("tabVideo").classList.toggle("on",m==="video");$("tabBoard").classList.toggle("on",m==="board");
-  $("player").hidden=$("side").hidden=m==="board";
+  $("side").hidden=m==="board";$("player").hidden=m==="board"||!!still;
+  if(m==="board")$("cutbox").hidden=true;
   $("formation").hidden=$("reset").hidden=m!=="board";
   $("empty").hidden=m==="board"||!!videoName;
   dirty=true;
@@ -483,8 +542,8 @@ $("prevF").onclick=()=>seekTo(video.currentTime-1/25);
 $("nextF").onclick=()=>seekTo(video.currentTime+1/25);
 $("seek").oninput=e=>seekTo(+e.target.value);
 $("rate").onchange=e=>video.playbackRate=+e.target.value;
-$("setIn").onclick=()=>{inT=video.currentTime;if(outT<=inT)outT=video.duration||0;changed()};
-$("setOut").onclick=()=>{outT=video.currentTime;if(inT>=outT)inT=0;changed()};
+$("setIn").onclick=()=>{inT=video.currentTime;if(outT<=inT)outT=clipB||video.duration||0;changed()};
+$("setOut").onclick=()=>{outT=video.currentTime;if(inT>=outT)inT=clipA;changed()};
 $("export").onclick=startExport;
 $("cancel").onclick=()=>stopExport(true);
 $("undo").onclick=undo;$("redo").onclick=redo;
@@ -495,7 +554,7 @@ $("png").onclick=savePng;$("saveProj").onclick=saveProject;
 $("reset").onclick=()=>{checkpoint();board.players=formation($("formation").value);changed()};
 $("formation").onchange=()=>$("reset").onclick();
 addEventListener("keydown",e=>{
-  if(rec||/INPUT|SELECT/.test(e.target.tagName)&&e.target.type!=="range")return;
+  if(rec||!$("cutbox").hidden||/INPUT|SELECT/.test(e.target.tagName)&&e.target.type!=="range")return;
   const k=e.key.toLowerCase();
   if((e.metaKey||e.ctrlKey)&&k==="z"){e.preventDefault();e.shiftKey?redo():undo();return}
   if(e.metaKey||e.ctrlKey)return;
@@ -515,6 +574,6 @@ addEventListener("keydown",e=>{
 try{const b=JSON.parse(localStorage.getItem("pizarra:board"));if(b&&okShapes(b.shapes))board=b}catch(e){}
 renderList();requestAnimationFrame(tick);
 </script>
-<script src="auto.js?v=3"></script>
+<script src="auto.js?v=5"></script>
 </body>
 </html>

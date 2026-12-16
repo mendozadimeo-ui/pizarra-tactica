@@ -2,6 +2,19 @@
 (function(){
 "use strict";
 const D={
+"Abrir video o imagen":"Open video or image","Arrastra aquí un video o una imagen.":"Drag a video or an image here.",
+"Nada se sube a internet: se abre solo en tu computador.":"Nothing is uploaded: it opens only on your computer.",
+"Cortar antes de empezar":"Cut before you start","Escribe el tramo que quieres editar (ej. 0:33 a 2:29).":"Type the part you want to edit (e.g. 0:33 to 2:29).",
+"Escribe el tramo que quieres editar (ej.":"Type the part you want to edit (e.g.","0:33 a 2:29).":"0:33 to 2:29).",
+"Desde":"From","Hasta":"To","Cortar":"Cut","Usar todo el video":"Use whole video","✂ Cortar video":"✂ Cut video",
+"Escribe los tiempos así: 0:33 o 2:29.":"Type the times like this: 0:33 or 2:29.",
+"El final debe ser mayor que el inicio y no pasar la duración del video.":"The end must be after the start and within the video's length.",
+"Video cortado.":"Video cut.","No pude abrir esa imagen. Usa JPG o PNG.":"I couldn't open that image. Use JPG or PNG.",
+"Con una imagen usa «Guardar imagen».":"With an image, use “Save image”.",
+"El análisis automático es para videos; en una imagen puedes dibujar.":"Automatic analysis is for videos; on an image you can draw.",
+"Análisis detenido: guardé lo que alcanzó a analizar.":"Analysis stopped: I saved what was analyzed.",
+"Borrar análisis":"Delete analysis","¿Borrar el análisis de este video?":"Delete the analysis of this video?",
+"No pude guardar el análisis en este navegador: usa «Guardar proyecto».":"I couldn't save the analysis in this browser: use “Save project”.",
 "Pizarra: análisis táctico de fútbol":"Tactical board: football analysis",
 "Pizarra táctica":"Tactical board","Video":"Video","Pizarra":"Board",
 "Abrir video":"Open video","Guardar imagen":"Save image","Guardar proyecto":"Save project","Abrir proyecto":"Open project",
